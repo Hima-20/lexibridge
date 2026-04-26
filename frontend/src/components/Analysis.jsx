@@ -65,44 +65,80 @@ function highlightLegalTerms(text) {
 /* ─── Markdown-to-JSX renderer ───────────────────────────────── */
 function renderMarkdown(raw) {
   if (!raw) return null;
-  const lines = raw.split('\n');
+
+  // ── Pre-clean the raw string ──────────────────────────────
+  // Remove leading/trailing pipes that AI sometimes outputs
+  // on non-table lines, e.g.  "| **Key Points** |"
+  const cleaned = raw
+    .split('\n')
+    .map(line => {
+      const t = line.trim();
+      // If it looks like a single-cell "table" with no real columns → unwrap it
+      const pipeCount = (t.match(/\|/g) || []).length;
+      if (t.startsWith('|') && t.endsWith('|') && pipeCount === 2) {
+        return t.slice(1, -1).trim(); // strip outer pipes
+      }
+      return line;
+    })
+    .join('\n');
+
+  const lines = cleaned.split('\n');
   const elements = [];
   let i = 0;
 
   while (i < lines.length) {
     const line = lines[i];
+    const trimmed = line.trim();
 
-    // H1
-    if (line.startsWith('# ')) {
+    // ── H1
+    if (trimmed.startsWith('# ')) {
       elements.push(
-        <h1 key={i} className="md-h1">{highlightLegalTerms(line.slice(2))}</h1>
+        <h1 key={i} className="md-h1">
+          {highlightLegalTerms(inlineMarkdown(trimmed.slice(2)))}
+        </h1>
       );
       i++; continue;
     }
-    // H2
-    if (line.startsWith('## ')) {
+
+    // ── H2
+    if (trimmed.startsWith('## ')) {
       elements.push(
-        <h2 key={i} className="md-h2">{highlightLegalTerms(line.slice(3))}</h2>
+        <h2 key={i} className="md-h2">
+          {highlightLegalTerms(inlineMarkdown(trimmed.slice(3)))}
+        </h2>
       );
       i++; continue;
     }
-    // H3
-    if (line.startsWith('### ')) {
+
+    // ── H3
+    if (trimmed.startsWith('### ')) {
       elements.push(
-        <h3 key={i} className="md-h3">{highlightLegalTerms(line.slice(4))}</h3>
+        <h3 key={i} className="md-h3">
+          {highlightLegalTerms(inlineMarkdown(trimmed.slice(4)))}
+        </h3>
       );
       i++; continue;
     }
-    // Horizontal rule
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
+
+    // ── Horizontal rule
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       elements.push(<hr key={i} className="md-hr" />);
       i++; continue;
     }
-    // Table row (| ... |)
-    if (line.trim().startsWith('|') && line.trim().endsWith('|')) {
+
+    // ── Table (must have 2+ pipe columns)
+    if (trimmed.startsWith('|') && trimmed.endsWith('|') &&
+        (trimmed.match(/\|/g) || []).length >= 3) {
       const rows = [];
-      while (i < lines.length && lines[i].trim().startsWith('|')) {
-        const cells = lines[i].trim().slice(1, -1).split('|').map(c => c.trim());
+      while (
+        i < lines.length &&
+        lines[i].trim().startsWith('|') &&
+        (lines[i].trim().match(/\|/g) || []).length >= 3
+      ) {
+        const cells = lines[i].trim()
+          .slice(1, -1)
+          .split('|')
+          .map(c => c.trim());
         // skip separator rows (---|---)
         if (!cells.every(c => /^[-: ]+$/.test(c))) {
           rows.push(cells);
@@ -114,12 +150,20 @@ function renderMarkdown(raw) {
           <div key={`table-${i}`} className="md-table-wrapper">
             <table className="md-table">
               <thead>
-                <tr>{rows[0].map((c, ci) => <th key={ci}>{highlightLegalTerms(c)}</th>)}</tr>
+                <tr>
+                  {rows[0].map((c, ci) => (
+                    <th key={ci}>{highlightLegalTerms(inlineMarkdown(c))}</th>
+                  ))}
+                </tr>
               </thead>
               <tbody>
                 {rows.slice(1).map((row, ri) => (
                   <tr key={ri}>
-                    {row.map((c, ci) => <td key={ci}>{highlightLegalTerms(inlineMarkdown(c))}</td>)}
+                    {row.map((c, ci) => (
+                      <td key={ci}>
+                        {highlightLegalTerms(inlineMarkdown(c))}
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -129,57 +173,67 @@ function renderMarkdown(raw) {
       }
       continue;
     }
-    // Bullet list (• - *)
-    if (/^[•\-\*] /.test(line)) {
+
+    // ── Bullet list  (•  -  *)
+    if (/^[•\-\*]\s/.test(trimmed)) {
       const items = [];
-      while (i < lines.length && /^[•\-\*] /.test(lines[i])) {
-        items.push(lines[i].replace(/^[•\-\*] /, ''));
+      while (i < lines.length && /^[•\-\*]\s/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[•\-\*]\s/, ''));
         i++;
       }
       elements.push(
         <ul key={`ul-${i}`} className="md-ul">
           {items.map((item, idx) => (
-            <li key={idx} className="md-li">{highlightLegalTerms(inlineMarkdown(item))}</li>
+            <li key={idx} className="md-li">
+              {highlightLegalTerms(inlineMarkdown(item))}
+            </li>
           ))}
         </ul>
       );
       continue;
     }
-    // Numbered list
-    if (/^\d+\. /.test(line)) {
+
+    // ── Numbered list
+    if (/^\d+[\.\)]\s/.test(trimmed)) {
       const items = [];
-      while (i < lines.length && /^\d+\. /.test(lines[i])) {
-        items.push(lines[i].replace(/^\d+\. /, ''));
+      while (i < lines.length && /^\d+[\.\)]\s/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+[\.\)]\s/, ''));
         i++;
       }
       elements.push(
         <ol key={`ol-${i}`} className="md-ol">
           {items.map((item, idx) => (
-            <li key={idx} className="md-li">{highlightLegalTerms(inlineMarkdown(item))}</li>
+            <li key={idx} className="md-li">
+              {highlightLegalTerms(inlineMarkdown(item))}
+            </li>
           ))}
         </ol>
       );
       continue;
     }
-    // Blockquote
-    if (line.startsWith('> ')) {
+
+    // ── Blockquote
+    if (trimmed.startsWith('> ')) {
       elements.push(
         <blockquote key={i} className="md-blockquote">
-          {highlightLegalTerms(inlineMarkdown(line.slice(2)))}
+          {highlightLegalTerms(inlineMarkdown(trimmed.slice(2)))}
         </blockquote>
       );
       i++; continue;
     }
-    // Empty line
-    if (line.trim() === '') {
-      i++; continue;
-    }
-    // Regular paragraph
+
+    // ── Empty line → skip
+    if (trimmed === '') { i++; continue; }
+
+    // ── Regular paragraph
     elements.push(
-      <p key={i} className="md-p">{highlightLegalTerms(inlineMarkdown(line))}</p>
+      <p key={i} className="md-p">
+        {highlightLegalTerms(inlineMarkdown(trimmed))}
+      </p>
     );
     i++;
   }
+
   return elements;
 }
 
@@ -187,20 +241,29 @@ function renderMarkdown(raw) {
 function inlineMarkdown(text) {
   if (!text) return '';
   // Replace <br> tags
-  text = text.replace(/<br\s*\/?>/gi, '\n');
+  text = text.replace(/<br\s*\/?>/gi, ' ');
+  text = text.replace(/^\|\s*/, '').replace(/\s*\|$/, '');
   // Bold **text** or __text__
   text = text.replace(/\*\*(.+?)\*\*/g, (_, t) => `§BOLD§${t}§/BOLD§`);
-  text = text.replace(/__(.+?)__/g, (_, t) => `§BOLD§${t}§/BOLD§`);
+  text = text.replace(/__(.+?)__/g,     (_, t) => `§BOLD§${t}§/BOLD§`);
   // Italic *text* or _text_
-  text = text.replace(/\*(.+?)\*/g, (_, t) => `§EM§${t}§/EM§`);
+  text = text.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, (_, t) => `§EM§${t}§/EM§`);
   // Code `text`
   text = text.replace(/`(.+?)`/g, (_, t) => `§CODE§${t}§/CODE§`);
 
-  const parts = text.split(/(§BOLD§.*?§\/BOLD§|§EM§.*?§\/EM§|§CODE§.*?§\/CODE§)/g);
+  const parts = text.split(
+    /(§BOLD§.*?§\/BOLD§|§EM§.*?§\/EM§|§CODE§.*?§\/CODE§)/g
+  );
+
   return parts.map((part, i) => {
-    if (part.startsWith('§BOLD§')) return <strong key={i}>{part.slice(6, -7)}</strong>;
-    if (part.startsWith('§EM§'))   return <em key={i}>{part.slice(5, -5)}</em>;
-    if (part.startsWith('§CODE§')) return <code key={i} className="md-code">{part.slice(7, -7)}</code>;
+    if (part.startsWith('§BOLD§'))
+      return <strong key={i} style={{ color: '#0f172a', fontWeight: 700 }}>
+               {part.slice(6, -7)}
+             </strong>;
+    if (part.startsWith('§EM§'))
+      return <em key={i}>{part.slice(5, -5)}</em>;
+    if (part.startsWith('§CODE§'))
+      return <code key={i} className="md-code">{part.slice(7, -7)}</code>;
     return part;
   });
 }
@@ -635,7 +698,8 @@ function Analysis() {
           color: #fff; border: none; border-radius: 9px;
           font-weight: 600; cursor: pointer; margin-top: .5rem;
         }
-        /* Header */
+
+        /* ── Header ── */
         .an-header {
           display: flex; justify-content: space-between;
           align-items: flex-start; flex-wrap: wrap;
@@ -646,9 +710,10 @@ function Analysis() {
         .an-header-left h1 { font-size: 1.6rem; font-weight: 700; margin: 0 0 .15rem; color: #0f172a; }
         .an-header-left p  { color: #64748b; margin: 0; font-size: .9rem; }
         .an-header-actions { display: flex; gap: .6rem; }
-        .an-btn-ghost  { padding: .5rem 1rem; background: transparent; border: 1px solid #e2e8f0; border-radius: 9px; cursor: pointer; font-size: .87rem; color: #475569; }
-        .an-btn-outline{ padding: .5rem 1rem; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 9px; cursor: pointer; font-size: .87rem; color: #3b82f6; font-weight: 600; }
-        /* Doc bar */
+        .an-btn-ghost   { padding: .5rem 1rem; background: transparent; border: 1px solid #e2e8f0; border-radius: 9px; cursor: pointer; font-size: .87rem; color: #475569; }
+        .an-btn-outline { padding: .5rem 1rem; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 9px; cursor: pointer; font-size: .87rem; color: #3b82f6; font-weight: 600; }
+
+        /* ── Doc bar ── */
         .an-doc-bar {
           background: #fff; border: 1px solid #e2e8f0;
           border-radius: 12px; padding: 1rem 1.25rem;
@@ -667,7 +732,8 @@ function Analysis() {
         .an-status-pill { padding: .3rem .85rem; border-radius: 20px; font-size: .78rem; font-weight: 600; }
         .an-status-pill.done    { background: #dcfce7; color: #166534; }
         .an-status-pill.pending { background: #fef9c3; color: #854d0e; }
-        /* Tabs */
+
+        /* ── Tabs ── */
         .an-tabs { display: flex; gap: .5rem; margin-bottom: 1.5rem; flex-wrap: wrap; }
         .an-tab {
           display: flex; align-items: center; gap: .4rem;
@@ -678,7 +744,8 @@ function Analysis() {
         }
         .an-tab.active { background: #6366f1; border-color: #6366f1; color: #fff; }
         .an-tab:not(.active):hover { background: #f8fafc; }
-        /* Summary grid */
+
+        /* ── Summary grid ── */
         .an-summary-grid {
           display: grid;
           grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -696,16 +763,20 @@ function Analysis() {
         .an-summary-card.purple { border-color: #8b5cf6; }
         .an-summary-card-head {
           display: flex; align-items: center; gap: .55rem;
-          margin-bottom: .85rem; font-weight: 700; font-size: .92rem; color: #0f172a;
+          margin-bottom: .85rem; font-weight: 700; font-size: .92rem;
         }
         .an-summary-card.green  .an-summary-card-head { color: #15803d; }
         .an-summary-card.amber  .an-summary-card-head { color: #b45309; }
         .an-summary-card.blue   .an-summary-card-head { color: #1d4ed8; }
         .an-summary-card.purple .an-summary-card-head { color: #7c3aed; }
         .an-summary-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .55rem; }
-        .an-summary-list li { font-size: .84rem; color: #475569; padding-left: 1.2rem; position: relative; line-height: 1.5; }
+        .an-summary-list li {
+          font-size: .84rem; color: #475569;
+          padding-left: 1.2rem; position: relative; line-height: 1.5;
+        }
         .an-summary-list li::before { content: '›'; position: absolute; left: 0; color: #94a3b8; }
-        /* Quick actions row (spans full width) */
+
+        /* ── Quick actions ── */
         .an-quick-actions {
           grid-column: 1 / -1;
           display: flex; gap: .6rem; flex-wrap: wrap;
@@ -717,13 +788,14 @@ function Analysis() {
           padding: .55rem 1rem; border: none; border-radius: 9px;
           font-size: .83rem; font-weight: 600; cursor: pointer; transition: background .15s;
         }
-        .an-qa-btn.blue   { background: #eff6ff; color: #1d4ed8; }
-        .an-qa-btn.blue:hover { background: #dbeafe; }
-        .an-qa-btn.gray   { background: #f1f5f9; color: #475569; }
-        .an-qa-btn.gray:hover { background: #e2e8f0; }
-        .an-qa-btn.green  { background: #f0fdf4; color: #15803d; }
+        .an-qa-btn.blue  { background: #eff6ff; color: #1d4ed8; }
+        .an-qa-btn.blue:hover  { background: #dbeafe; }
+        .an-qa-btn.gray  { background: #f1f5f9; color: #475569; }
+        .an-qa-btn.gray:hover  { background: #e2e8f0; }
+        .an-qa-btn.green { background: #f0fdf4; color: #15803d; }
         .an-qa-btn.green:hover { background: #dcfce7; }
-        /* Analysis layout */
+
+        /* ── Analysis layout ── */
         .an-analysis-layout { display: flex; gap: 1.25rem; align-items: flex-start; }
         .an-sidebar { width: 270px; flex-shrink: 0; display: flex; flex-direction: column; gap: 1rem; }
         .an-sidebar-card {
@@ -795,7 +867,8 @@ function Analysis() {
         }
         .an-ask-btn:hover:not(:disabled) { background: #4f46e5; }
         .an-ask-btn:disabled { opacity: .55; cursor: not-allowed; }
-        /* Q&A layout */
+
+        /* ── Q&A layout ── */
         .an-qa-layout { display: flex; flex-direction: column; gap: 1rem; }
         .an-qa-messages {
           background: #fff; border-radius: 14px;
@@ -821,23 +894,137 @@ function Analysis() {
           transition: all .15s; white-space: nowrap;
         }
         .an-pill:hover { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
-        /* Markdown styles */
+
+        /* ── Markdown styles (UPDATED - no asterisks leak) ── */
         .an-markdown { line-height: 1.65; color: #374151; }
-        .an-markdown .md-h1 { font-size: 1.25rem; font-weight: 800; color: #0f172a; margin: 1.2rem 0 .5rem; padding-bottom: .4rem; border-bottom: 2px solid #e2e8f0; }
-        .an-markdown .md-h2 { font-size: 1.05rem; font-weight: 700; color: #1e293b; margin: 1rem 0 .4rem; }
-        .an-markdown .md-h3 { font-size: .95rem; font-weight: 700; color: #334155; margin: .9rem 0 .35rem; }
-        .an-markdown .md-p  { margin: .4rem 0; font-size: .88rem; }
-        .an-markdown .md-ul, .an-markdown .md-ol { margin: .4rem 0 .4rem 1.4rem; padding: 0; }
-        .an-markdown .md-li { font-size: .87rem; margin-bottom: .3rem; }
-        .an-markdown .md-hr { border: none; border-top: 1px solid #e2e8f0; margin: .9rem 0; }
-        .an-markdown .md-blockquote { border-left: 3px solid #6366f1; margin: .7rem 0; padding: .5rem .9rem; background: #f5f3ff; border-radius: 0 8px 8px 0; font-size: .86rem; color: #4b5563; }
-        .an-markdown .md-code { background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px; padding: 1px 5px; font-family: monospace; font-size: .83rem; }
-        .an-markdown .md-table-wrapper { overflow-x: auto; margin: .7rem 0; }
-        .an-markdown .md-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
-        .an-markdown .md-table th { background: #f8fafc; padding: .55rem .8rem; text-align: left; font-weight: 700; font-size: .78rem; color: #64748b; text-transform: uppercase; border-bottom: 2px solid #e2e8f0; }
-        .an-markdown .md-table td { padding: .55rem .8rem; border-bottom: 1px solid #f1f5f9; }
+
+        .an-markdown .md-h1 {
+          font-size: 1.2rem;
+          font-weight: 800;
+          color: #0f172a;
+          margin: 1.4rem 0 .6rem;
+          padding-bottom: .4rem;
+          border-bottom: 2px solid #e2e8f0;
+          letter-spacing: -0.01em;
+        }
+        .an-markdown .md-h2 {
+          font-size: 1rem;
+          font-weight: 700;
+          color: #1d4ed8;
+          margin: 1.1rem 0 .4rem;
+          display: flex;
+          align-items: center;
+          gap: .4rem;
+        }
+        .an-markdown .md-h2::before {
+          content: '';
+          display: inline-block;
+          width: 4px;
+          height: 1em;
+          background: #6366f1;
+          border-radius: 2px;
+        }
+        .an-markdown .md-h3 {
+          font-weight: 700;
+          color: #334155;
+          margin: .9rem 0 .3rem;
+          text-transform: uppercase;
+          letter-spacing: .04em;
+          font-size: .78rem;
+        }
+        .an-markdown .md-p {
+          margin: .45rem 0;
+          font-size: .875rem;
+          line-height: 1.7;
+          color: #374151;
+        }
+        .an-markdown .md-ul {
+          margin: .4rem 0 .6rem 0;
+          padding: 0;
+          list-style: none;
+        }
+        .an-markdown .md-ol {
+          margin: .4rem 0 .6rem 1.2rem;
+          padding: 0;
+        }
+        .an-markdown .md-li {
+          font-size: .875rem;
+          color: #374151;
+          padding: .3rem 0 .3rem 1.4rem;
+          position: relative;
+          line-height: 1.6;
+          border-bottom: 1px solid #f8fafc;
+        }
+        .an-markdown .md-li::before {
+          content: '›';
+          position: absolute;
+          left: .3rem;
+          color: #6366f1;
+          font-weight: 700;
+          font-size: 1rem;
+        }
+        .an-markdown .md-ol .md-li::before { display: none; }
+        .an-markdown .md-hr {
+          border: none;
+          border-top: 1px solid #e2e8f0;
+          margin: .9rem 0;
+        }
+        .an-markdown .md-blockquote {
+          border-left: 3px solid #6366f1;
+          margin: .8rem 0;
+          padding: .6rem 1rem;
+          background: #f5f3ff;
+          border-radius: 0 8px 8px 0;
+          font-size: .86rem;
+          color: #4b5563;
+          font-style: italic;
+        }
+        .an-markdown .md-code {
+          background: #f1f5f9;
+          border: 1px solid #e2e8f0;
+          border-radius: 4px;
+          padding: 1px 6px;
+          font-family: 'Courier New', monospace;
+          font-size: .82rem;
+          color: #be185d;
+        }
+        .an-markdown .md-table-wrapper {
+          overflow-x: auto;
+          margin: .8rem 0;
+          border-radius: 10px;
+          border: 1px solid #e2e8f0;
+        }
+        .an-markdown .md-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: .83rem;
+        }
+        .an-markdown .md-table th {
+          background: #f1f5f9;
+          padding: .6rem .9rem;
+          text-align: left;
+          font-weight: 700;
+          font-size: .75rem;
+          color: #475569;
+          text-transform: uppercase;
+          letter-spacing: .05em;
+          border-bottom: 2px solid #e2e8f0;
+        }
+        .an-markdown .md-table td {
+          padding: .6rem .9rem;
+          border-bottom: 1px solid #f1f5f9;
+          color: #374151;
+          vertical-align: top;
+          line-height: 1.5;
+        }
+        .an-markdown .md-table tbody tr:last-child td { border-bottom: none; }
         .an-markdown .md-table tbody tr:hover { background: #f8fafc; }
-        /* Legal term highlight */
+        .an-markdown strong {
+          color: #0f172a;
+          font-weight: 700;
+        }
+
+        /* ── Legal term highlight ── */
         .legal-term {
           background: linear-gradient(120deg, #fef9c3 0%, #fef08a 100%);
           border-bottom: 1.5px solid #eab308;
@@ -847,10 +1034,12 @@ function Analysis() {
           font-weight: 500;
           color: #78350f;
         }
-        /* Spin util */
+
+        /* ── Spin animation ── */
         .an-spin { animation: an-rotate 1s linear infinite; }
         @keyframes an-rotate { to { transform: rotate(360deg); } }
-        /* Responsive */
+
+        /* ── Responsive ── */
         @media (max-width: 768px) {
           .an-analysis-layout { flex-direction: column; }
           .an-sidebar { width: 100%; }
